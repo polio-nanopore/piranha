@@ -38,7 +38,51 @@ def test_parse_ref_group_values_extracts_annotation():
 
 def test_pattern_match_for_controls_matches_substring():
     samples = ["neg_ctrl_1", "sampleA", "pos_ctrl_2"]
-    assert input_qc.pattern_match_for_controls(samples, "ctrl") == ["neg_ctrl_1", "pos_ctrl_2"]
+    assert input_qc.pattern_match_for_controls(samples, ["ctrl"]) == (["neg_ctrl_1", "pos_ctrl_2"], [])
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, []),
+        ("", []),
+        ("S1", ["S1"]),
+        ("S1,S2", ["S1", "S2"]),
+        (" S1 , S2 ,", ["S1", "S2"]),
+        (["S1", "S2"], ["S1", "S2"]),
+        ([" S1", "", "S2 "], ["S1", "S2"]),
+    ],
+)
+def test_split_control_arg_handles_strings_and_lists(value, expected):
+    assert input_qc.split_control_arg(value) == expected
+
+
+def test_pattern_match_for_controls_matches_each_name_in_list():
+    samples = ["sample01", "sample02", "sample03"]
+    matched, unmatched = input_qc.pattern_match_for_controls(samples, ["sample01", "sample03"])
+    assert matched == ["sample01", "sample03"]
+    assert unmatched == []
+
+
+def test_pattern_match_for_controls_exact_match_wins_over_substring():
+    # sample0 must not also pull in sample01/sample02 when sample0 itself exists
+    samples = ["sample0", "sample01", "sample02"]
+    matched, unmatched = input_qc.pattern_match_for_controls(samples, ["sample0"])
+    assert matched == ["sample0"]
+    assert unmatched == []
+
+
+def test_pattern_match_for_controls_reports_unmatched_names():
+    samples = ["sample01", "sample02"]
+    matched, unmatched = input_qc.pattern_match_for_controls(samples, ["sample01", "missing"])
+    assert matched == ["sample01"]
+    assert unmatched == ["missing"]
+
+
+def test_pattern_match_for_controls_deduplicates_overlapping_patterns():
+    samples = ["neg_ctrl_1", "neg_ctrl_2"]
+    matched, _ = input_qc.pattern_match_for_controls(samples, ["neg_ctrl_1", "neg_ctrl"])
+    assert matched == ["neg_ctrl_1", "neg_ctrl_2"]
 
 
 def test_check_if_int_and_float_convert_values():
@@ -206,3 +250,69 @@ def test_phylo_group_parsing_true_validates_metadata_columns(tmp_path: Path):
     )
 
     assert config[KEY_RUN_PHYLO] is True
+
+
+def _control_config(tmp_path: Path, samples, positive="positive", negative="negative"):
+    refs = tmp_path / "refs.fasta"
+    refs.write_text(">RefA reference_group=Sabin2-related\nATGC\n")
+    return {
+        KEY_SAMPLES: samples,
+        KEY_POSITIVE: positive,
+        KEY_NEGATIVE: negative,
+        KEY_POSITIVE_REFERENCES: "RefA",
+        KEY_INCLUDE_POSITIVE_REFERENCES: False,
+        KEY_REFERENCE_SEQUENCES: str(refs),
+    }
+
+
+def test_control_group_parsing_multiple_comma_separated_controls(tmp_path: Path):
+    samples = ["pc1", "pc2", "nc1", "nc2", "sampleA"]
+    config = _control_config(tmp_path, samples)
+
+    input_qc.control_group_parsing("pc1,pc2", "nc1,nc2", "RefA", config)
+
+    assert config[KEY_POSITIVE] == ["pc1", "pc2"]
+    assert config[KEY_NEGATIVE] == ["nc1", "nc2"]
+    assert config[KEY_INCLUDE_POSITIVE_REFERENCES] is True
+
+
+def test_control_group_parsing_multiple_controls_from_config_lists(tmp_path: Path):
+    # controls supplied in a config file arrive as lists, with no CLI override
+    samples = ["pc1", "pc2", "nc1", "nc2", "sampleA"]
+    config = _control_config(tmp_path, samples, positive=["pc1", "pc2"], negative=["nc1", "nc2"])
+
+    input_qc.control_group_parsing(None, None, None, config)
+
+    assert config[KEY_POSITIVE] == ["pc1", "pc2"]
+    assert config[KEY_NEGATIVE] == ["nc1", "nc2"]
+    assert config[KEY_INCLUDE_POSITIVE_REFERENCES] is True
+
+
+def test_control_group_parsing_warns_for_missing_control(tmp_path: Path, capsys):
+    samples = ["pc1", "nc1", "sampleA"]
+    config = _control_config(tmp_path, samples)
+
+    input_qc.control_group_parsing("pc1,pc_missing", "nc1", "RefA", config)
+
+    assert config[KEY_POSITIVE] == ["pc1"]
+    out = capsys.readouterr().out
+    assert "cannot find positive control" in out
+    assert "pc_missing" in out
+
+
+def test_control_group_parsing_no_positive_found_skips_positive_refs(tmp_path: Path):
+    samples = ["nc1", "sampleA"]
+    config = _control_config(tmp_path, samples)
+
+    input_qc.control_group_parsing("pc_missing", "nc1", "RefA", config)
+
+    assert config[KEY_POSITIVE] == []
+    assert config[KEY_INCLUDE_POSITIVE_REFERENCES] is False
+
+
+def test_control_group_parsing_exits_when_sample_is_both_pos_and_neg(tmp_path: Path):
+    samples = ["ctrl1", "sampleA"]
+    config = _control_config(tmp_path, samples)
+
+    with pytest.raises(SystemExit):
+        input_qc.control_group_parsing("ctrl1", "ctrl1", "RefA", config)
