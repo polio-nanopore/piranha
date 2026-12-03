@@ -47,7 +47,7 @@ def main(sysargs = sys.argv[1:]):
     analysis_group = parser.add_argument_group('Analysis options')
     analysis_group.add_argument("-s","--sample-type",action="store",help=f"Specify sample type. Options: `stool`, `environmental`, `isolate`. Default: `{VALUE_SAMPLE_TYPE}`")
     analysis_group.add_argument("-m","--analysis-mode",action="store",help=f"Specify analysis mode to run, for preconfigured defaults. Options: `vp1`, `wg`. Default: `{VALUE_ANALYSIS_MODE}`")
-    # analysis_group.add_argument("--medaka-model",action="store",help=f"Medaka model to run analysis using. Default: {VALUE_DEFAULT_MEDAKA_MODEL}")
+    analysis_group.add_argument("--medaka-model",action="store",help="Deprecated: medaka model is no longer configurable. Option accepted for backwards compatibility but ignored.")
     # analysis_group.add_argument("--medaka-list-models",action="store_true",default=None,help="List available medaka models and exit.")
     analysis_group.add_argument("-q","--min-map-quality",action="store",type=int,help=f"Minimum mapping quality. Range 0 to 60, however 0 can imply a multimapper. Default: {VALUE_MIN_MAP_QUALITY}")
     analysis_group.add_argument("-mbq","--min-high-quality-base",action="store",type=float,help=f"Minimum number of bases with high quality. Default: {VALUE_MIN_HIGH_QUALITY_BASE}")
@@ -171,6 +171,9 @@ def main(sysargs = sys.argv[1:]):
                                     args.negative_control,
                                     args.positive_references,
                                     config)
+    if args.medaka_model:
+        print(cyan(f"Note: --medaka-model is no longer configurable. Ignoring `{args.medaka_model}`."))
+
     # Checks medaka options if non default values used.
     # analysis_arg_parsing.medaka_options_parsing(args.medaka_model,args.medaka_list_models,config[KEY_READDIR],config)
 
