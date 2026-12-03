@@ -139,7 +139,8 @@ def test_precedence_matrix_covers_all_command_args():
 	covered.update({name for name, *_ in FILE_CASES})
 	covered.update({"minimap2_options"})
 
-	excluded = {"help", "config"}
+	# medaka_model is deprecated: accepted on the CLI but ignored (not written to config)
+	excluded = {"help", "config", "medaka_model"}
 
 	used = _command_args_in_use()
 	missing = used - covered - excluded
