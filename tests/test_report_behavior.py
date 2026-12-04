@@ -373,6 +373,97 @@ def test_make_output_report_end_to_end_minimal(tmp_path: Path):
     assert "Samples: 1" in rendered
 
 
+def test_make_output_report_multiple_controls_show_control_table(tmp_path: Path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    barcodes_csv = tmp_path / "barcodes.csv"
+    epi_csv = tmp_path / "epi.csv"
+    preprocessing_summary = tmp_path / "preprocessing_summary.csv"
+    sample_composition = tmp_path / "sample_composition.csv"
+    consensus = tmp_path / "consensus.fasta"
+    consensus_info = tmp_path / "consensus_info.json"
+    detailed_csv_out = tmp_path / "detailed.csv"
+    annotations = tmp_path / "annotations.csv"
+    template = tmp_path / "report_template.mako"
+    report_out = tmp_path / "report.html"
+
+    samples = [
+        ("S1", "barcode01"),
+        ("pc1", "barcode02"),
+        ("pc2", "barcode03"),
+        ("nc1", "barcode04"),
+        ("nc2", "barcode05"),
+    ]
+    barcodes_csv.write_text(
+        "sample,barcode,EPID,institute\n"
+        + "".join(f"{s},{b},E{i},Inst\n" for i, (s, b) in enumerate(samples))
+    )
+    epi_csv.write_text("sample,extra\n" + "".join(f"{s},val\n" for s, _ in samples))
+    # pc1 passes (NPEV reads >= min), pc2 fails (no NPEV reads)
+    # nc1 passes (no reads), nc2 fails (reads above min)
+    preprocessing_summary.write_text(
+        "sample,barcode,Sabin2-related,NonPolioEV,unmapped\n"
+        "S1,barcode01,120,0,0\n"
+        "pc1,barcode02,0,200,0\n"
+        "pc2,barcode03,0,0,0\n"
+        "nc1,barcode04,0,0,0\n"
+        "nc2,barcode05,50,0,0\n"
+    )
+    sample_composition.write_text("sample,barcode\n" + "".join(f"{s},{b}\n" for s, b in samples))
+    consensus.write_text("")
+    consensus_info.write_text(json.dumps({}))
+    annotations.write_text("name,country\nseqA,UK\n")
+    template.write_text(
+        "ShowControls: ${show_control_table} "
+        "Status: ${'|'.join(f'{k}={v}' for k, v in sorted(data_for_report['control_status'].items()))}"
+    )
+
+    config = {
+        KEY_NEGATIVE: ["nc1", "nc2"],
+        KEY_POSITIVE: ["pc1", "pc2"],
+        KEY_MIN_READS: 5,
+        KEY_MIN_PCENT: 10,
+        KEY_ORIENTATION: "vertical",
+        KEY_BARCODES: [b for _, b in samples],
+        KEY_SAMPLE_COMPOSITION_TABLE_HEADER_FIELDS: ["sample", "barcode", "Sabin2-related", "NonPolioEV", "unmapped"],
+        KEY_DETAILED_SAMPLE_COMPOSITION_TABLE_HEADER_FIELDS: [
+            "Sabin2-related|closest_reference",
+            "Sabin2-related|num_reads",
+            "Sabin2-related|nt_diff_from_reference",
+            "Sabin2-related|pcent_match",
+            "Sabin2-related|classification",
+            "NonPolioEV|num_reads",
+            "comments",
+        ],
+        KEY_RUN_PHYLO: False,
+        KEY_LANGUAGE: "English",
+        KEY_REPORT_TEMPLATE: str(template),
+        KEY_RUNNAME: "testrun",
+        KEY_OUTDIR: str(outdir),
+        KEY_OUTPUT_PREFIX: "analysis",
+        KEY_NOTES: "",
+        KEY_REFERENCE_GROUP_FIELD: "reference_group",
+    }
+
+    make_report.make_output_report(
+        report_to_generate=str(report_out),
+        barcodes_csv=str(barcodes_csv),
+        epi_csv=str(epi_csv),
+        preprocessing_summary=str(preprocessing_summary),
+        sample_composition=str(sample_composition),
+        consensus_seqs=str(consensus),
+        consensus_info=str(consensus_info),
+        detailed_csv_out=str(detailed_csv_out),
+        annotations_file=str(annotations),
+        config=config,
+    )
+
+    rendered = report_out.read_text()
+    assert "ShowControls: True" in rendered
+    assert "Status: nc1=True|nc2=False|pc1=True|pc2=False" in rendered
+
+
 def test_make_output_report_haplotype_visibility_across_outputs(tmp_path: Path):
     outdir = tmp_path / "out"
     outdir.mkdir()

@@ -427,30 +427,42 @@ def check_which_refs_to_write(input_csv,min_reads,min_pcent):
     return list(to_write)
 
 def write_out_fastqs(input_csv,input_hits,input_fastq,outdir,primer_length,config):
-    seq_index = SeqIO.index(input_fastq, KEY_FASTQ)
-    
     to_write = check_which_refs_to_write(input_csv,config[KEY_MIN_READS],config[KEY_MIN_PCENT])
     handle_dict = {}
     for ref in to_write:
         handle_dict[ref] = open(os.path.join(outdir,f"{ref}.fastq"),"w")
-    
+
     not_written = collections.Counter()
 
+    # map read name -> hit, keeping only hits we're writing out
+    read_hits = {}
     with open(input_hits,"r") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            try:
-                read_name = row[KEY_READ_NAME]
-                record = seq_index[read_name]
-
-                hit = row[KEY_HIT]
-                handle = handle_dict[hit]
-
-                trimmed_record = record[primer_length:-primer_length]
-
-                SeqIO.write(trimmed_record,handle,KEY_FASTQ)
-            except:
+            hit = row[KEY_HIT]
+            if hit in handle_dict:
+                read_hits.setdefault(row[KEY_READ_NAME], hit)
+            else:
                 not_written[hit]+=1
+
+    # stream the fastq rather than using SeqIO.index, which fails on duplicate read names
+    # duplicate reads are only written once (first occurrence)
+    seen = set()
+    n_duplicates = 0
+    for record in SeqIO.parse(input_fastq, KEY_FASTQ):
+        hit = read_hits.get(record.id)
+        if hit is None:
+            continue
+        if record.id in seen:
+            n_duplicates += 1
+            continue
+        seen.add(record.id)
+
+        trimmed_record = record[primer_length:-primer_length]
+        SeqIO.write(trimmed_record,handle_dict[hit],KEY_FASTQ)
+
+    if n_duplicates:
+        print(f"Warning: {n_duplicates} duplicate read names in {input_fastq}; only the first occurrence was written.")
 
     # if not_written:
     #     print("Read hits not written because below threshold:")

@@ -471,13 +471,32 @@ def parse_input_group(barcodes_csv,epi_csv,readdir,reference_sequences,reference
         sys.exit(-1)
 
 
-def pattern_match_for_controls(samples,pattern):
+def split_control_arg(value):
+    # controls may come in as a comma-separated string (CLI) or a list (config file)
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.split(",")
+    return [str(i).strip() for i in value if str(i).strip()]
+
+
+def pattern_match_for_controls(samples,patterns):
+    # for each supplied control name, use an exact sample match if there is one,
+    # otherwise fall back to matching any sample containing the pattern
+    # returns the matched samples (ordered, deduplicated) and any patterns with no match
     control_samples = []
-    if not type(pattern) == list:
-        for sample in samples:
-            if pattern in sample:
+    unmatched = []
+    for pattern in patterns:
+        if pattern in samples:
+            matches = [pattern]
+        else:
+            matches = [sample for sample in samples if pattern in sample]
+        if not matches:
+            unmatched.append(pattern)
+        for sample in matches:
+            if sample not in control_samples:
                 control_samples.append(sample)
-    return control_samples
+    return control_samples, unmatched
 
 
 def control_group_parsing(positive_control, negative_control, positive_references,config):
@@ -487,31 +506,29 @@ def control_group_parsing(positive_control, negative_control, positive_reference
     misc.add_arg_to_config(KEY_NEGATIVE,negative_control,config)
     misc.add_arg_to_config(KEY_POSITIVE_REFERENCES,positive_references,config)
 
-    config[KEY_POSITIVE] = pattern_match_for_controls(config[KEY_SAMPLES],config[KEY_POSITIVE])
-    config[KEY_NEGATIVE] = pattern_match_for_controls(config[KEY_SAMPLES],config[KEY_NEGATIVE])
+    config[KEY_POSITIVE], unmatched_pos = pattern_match_for_controls(config[KEY_SAMPLES],split_control_arg(config[KEY_POSITIVE]))
+    config[KEY_NEGATIVE], unmatched_neg = pattern_match_for_controls(config[KEY_SAMPLES],split_control_arg(config[KEY_NEGATIVE]))
 
-    if config[KEY_POSITIVE] and not type(config[KEY_POSITIVE]) == list:
-        config[KEY_POSITIVE] = config[KEY_POSITIVE].split(",")
-    if config[KEY_NEGATIVE] and not type(config[KEY_NEGATIVE]) == list:
-        config[KEY_NEGATIVE] = config[KEY_NEGATIVE].split(",")
-    
+    overlap = set(config[KEY_POSITIVE]) & set(config[KEY_NEGATIVE])
+    if overlap:
+        sys.stderr.write(cyan(f"Error: The following sample(s) match both positive and negative control names: {', '.join(sorted(overlap))}\n"))
+        sys.exit(-1)
+
     if not type(config[KEY_POSITIVE_REFERENCES]) == list:
         config[KEY_POSITIVE_REFERENCES] = config[KEY_POSITIVE_REFERENCES].split(",")
 
     print(green("Positive control samples:"))
+    for pos in unmatched_pos:
+        print(cyan(f"Warning: cannot find positive control in barcode csv file: {pos}"))
     for pos in config[KEY_POSITIVE]:
-        if pos not in config[KEY_SAMPLES]:
-            print(cyan(f"Warning: cannot find positive control in barcode csv file: {pos}"))
-        else:
-            config[KEY_INCLUDE_POSITIVE_REFERENCES] = True
-            print(f"- {pos}")
-    
+        config[KEY_INCLUDE_POSITIVE_REFERENCES] = True
+        print(f"- {pos}")
+
     print(green("Negative control samples:"))
+    for neg in unmatched_neg:
+        print(cyan(f"Warning: cannot find negative control in barcode csv file: {neg}"))
     for neg in config[KEY_NEGATIVE]:
-        if neg not in config[KEY_SAMPLES]:
-            print(cyan(f"Warning: cannot find negative control in  barcode csv file: {neg}"))
-        else:
-            print(f"- {neg}")
+        print(f"- {neg}")
 
     if config[KEY_INCLUDE_POSITIVE_REFERENCES]:
         refs = SeqIO.index(config[KEY_REFERENCE_SEQUENCES],KEY_FASTA)
